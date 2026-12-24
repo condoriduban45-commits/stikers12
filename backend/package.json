@@ -1,0 +1,27 @@
+{
+  "name": "sticker-pro-backend",
+  "version": "1.0.0",
+  "description": "Backend FFmpeg para stickers de TikTok / WhatsApp — recortes exactos 5/10/15/20/30 s, WebP animado, MP4 y GIF.",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node test/api.test.js",
+    "check": "node --check server.js && node --check src/services/ffmpegService.js && node --check src/services/jobService.js && node --check src/services/jobStore.js && node --check src/services/storageService.js && node --check src/services/tiktokService.js && node --check src/utils/presets.js",
+    "build": "node --check server.js && echo Backend listo - Node puro sin paso de build"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "ffmpeg-static": "^5.2.0",
+    "multer": "^2.0.0",
+    "pg": "^8.23.1"
+  }
+}

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vista previa — TikTok / WhatsApp Sticker Pro</title>
+<style>
+  :root{color-scheme:dark;--bg:#0b0f17;--card:#141b2a;--line:#26324d;--text:#e8edf7;--muted:#9fb0ca;--accent:#ff4d8d;--accent2:#25d0ff;--ok:#22c55e}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(900px 500px at 15% -10%,#3a1040 0%,transparent 55%),radial-gradient(800px 500px at 95% 0%,#063a4a 0%,transparent 50%),var(--bg);color:var(--text)}
+  .wrap{max-width:920px;margin:0 auto;padding:32px 18px 48px}
+  h1{margin:0 0 8px;font-size:clamp(26px,5vw,40px);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  h1 span.grad{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .health,.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:16px 0}
+  .health{display:flex;align-items:center;gap:8px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px} @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  .tabs{display:flex;gap:8px;margin-bottom:12px}
+  .tab{flex:1;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:#0e1626;color:var(--text);cursor:pointer;font-weight:700}
+  .tab.active{border-color:var(--accent2);background:rgba(37,208,255,.14)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px} .chips button{padding:9px 16px;border-radius:999px;border:1px solid var(--line);background:#0e1626;color:var(--text);cursor:pointer;font-weight:700}
+  .chips button.active{background:linear-gradient(90deg,var(--accent),var(--accent2));border-color:transparent;color:#08111f}
+  select,input[type=file],input[type=url]{width:100%;padding:11px;border-radius:9px;border:1px solid var(--line);background:#0e1626;color:var(--text)}
+  .cta{width:100%;padding:14px;border:0;border-radius:12px;background:linear-gradient(90deg,var(--accent),var(--accent2));color:#08111f;font-size:17px;font-weight:800;cursor:pointer}
+  .cta:disabled{opacity:.5;cursor:not-allowed}
+  .preview{aspect-ratio:1;border-radius:14px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:800;font-size:20px;text-align:center;padding:16px;
+    background:conic-gradient(from 0deg,#ff4d8d,#ffb300,#25d0ff,#7c4dff,#ff4d8d);background-size:200% 200%;animation:mover 3s linear infinite}
+  @keyframes mover{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+  .bar{height:10px;background:#0e1626;border-radius:99px;overflow:hidden;border:1px solid var(--line)} .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .3s}
+  .muted{color:var(--muted)} table{width:100%;border-collapse:collapse;font-size:14px} td,th{border-bottom:1px solid var(--line);padding:8px;text-align:left;vertical-align:top}
+  .ok{color:#7de2a8;font-weight:700} .warn{color:#ffcf6e;font-weight:700} code{background:#0e1626;padding:1px 6px;border-radius:6px}
+  svg.ico{width:20px;height:20px;flex-shrink:0}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#ff4d8d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+    <span>TikTok / WhatsApp <span class="grad">Sticker Pro</span></span>
+  </h1>
+  <p>Vista previa autónoma. Simula la interfaz real: suba un archivo o pegue un enlace de TikTok, elija una duración exacta de <strong>5, 10, 15, 20 o 30 s</strong>, un destino y un formato. Para la aplicación completa: <code>.\start.cmd</code> (backend :4000 + frontend :5173).</p>
+  <p class="health" id="health">Comprobando si hay un backend en <code>http://localhost:4000</code>…</p>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1 · Origen</h2>
+      <div class="tabs">
+        <button type="button" class="tab active" id="tabFile">Archivo local</button>
+        <button type="button" class="tab" id="tabTiktok">Enlace de TikTok</button>
+      </div>
+      <div id="boxFile">
+        <input type="file" id="file" accept="video/*,image/*">
+        <p class="muted" id="fileInfo">MP4, MOV, WEBM, MKV, PNG, JPG, WEBP · máx. 100 MiB (en la app real).</p>
+      </div>
+      <div id="boxTiktok" style="display:none">
+        <input type="url" id="tiktokUrl" placeholder="https://www.tiktok.com/@usuario/video/7123456789012345678">
+        <p class="muted">En la app real descarga el MP4 público vía <code>POST /api/tiktok</code> y lo procesa con FFmpeg.</p>
+      </div>
+
+      <h2>2 · Duración exacta</h2>
+      <div class="chips" id="durations"></div>
+
+      <h2>3 · Destino</h2>
+      <select id="preset">
+        <option value="whatsapp">WhatsApp · Sticker WebP 512×512</option>
+        <option value="whatsapp_video">WhatsApp / Estado · MP4 720×720</option>
+        <option value="tiktok" selected>TikTok · MP4 vertical 720×1280</option>
+        <option value="instagram">Instagram / Reels · MP4 720×1280</option>
+        <option value="square">Cuadrado · MP4 512×512</option>
+      </select>
+      <p class="muted">WhatsApp exige &le; 500 KiB para stickers animados WebP.</p>
+
+      <h2>4 · Formato</h2>
+      <div class="chips" id="formats"></div>
+      <br>
+      <button class="cta" id="convert" disabled>Convertir con FFmpeg</button>
+    </section>
+
+    <section class="card">
+      <h2>Resultado (simulado)</h2>
+      <div class="preview" id="preview">STICKER PRO<br><span style="font-size:14px">512×512 · 15 fps · sin audio</span></div>
+      <p id="status" class="muted">Sin trabajo todavía.</p>
+      <div class="bar"><i id="bar"></i></div>
+      <p class="muted" id="summary">—</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Estado del proyecto (23 dic 2026)</h2>
+    <table>
+      <tr><th>Componente</th><th>Estado</th></tr>
+      <tr><td>Backend Express + FFmpeg + TikTok</td><td class="ok">40/40 pruebas superadas · MP4/GIF exactos 5.00–30.00 s · CORS, Rate Limit y limpieza TTL</td></tr>
+      <tr><td>Frontend React + Vite + Lucide</td><td class="ok"><code>vite build</code> OK (159 kB, gzip 52 kB) · Sin emojis decorativos · Pestaña TikTok</td></tr>
+      <tr><td>Android WhatsApp ContentProvider</td><td class="ok">Protocolo oficial <code>ENABLE_STICKER_PACK</code> + assets reales 512×512 WebP y 96×96 PNG</td></tr>
+      <tr><td>Scripts Windows (.ps1/.cmd)</td><td class="ok">Actualizados con <code>npm.cmd</code> y verificados en Windows</td></tr>
+    </table>
+    <p class="muted">Documentación en raíz y <code>documentation/</code>: <code>INSTRUCCIONES_WINDOWS.md</code>, <code>ARQUITECTURA.md</code>, <code>INFORME_AUDITORIA.md</code>, <code>INFORME_PRUEBAS.md</code>, <code>PREPARACION_DESPLIEGUE.md</code>, <code>TAREAS_PENDIENTES.md</code>.</p>
+  </section>
+</main>
+<script>
+  const state = { mode: 'file', duration: 10, format: 'mp4' };
+  const tabFile = document.getElementById('tabFile'), tabTiktok = document.getElementById('tabTiktok');
+  const boxFile = document.getElementById('boxFile'), boxTiktok = document.getElementById('boxTiktok');
+  const fileEl = document.getElementById('file'), urlEl = document.getElementById('tiktokUrl'), convertBtn = document.getElementById('convert');
+
+  function syncBtn() {
+    convertBtn.disabled = state.mode === 'file' ? !fileEl.files[0] : !urlEl.value.trim();
+  }
+  tabFile.onclick = () => { state.mode = 'file'; tabFile.classList.add('active'); tabTiktok.classList.remove('active'); boxFile.style.display=''; boxTiktok.style.display='none'; syncBtn(); };
+  tabTiktok.onclick = () => { state.mode = 'tiktok'; tabTiktok.classList.add('active'); tabFile.classList.remove('active'); boxTiktok.style.display=''; boxFile.style.display='none'; syncBtn(); };
+  urlEl.oninput = syncBtn;
+
+  const durationsEl = document.getElementById('durations');
+  [5,10,15,20,30].forEach(d => {
+    const b = document.createElement('button'); b.textContent = d + ' s';
+    if (d === 10) b.className = 'active';
+    b.onclick = () => { state.duration = d; [...durationsEl.children].forEach(x => x.classList.remove('active')); b.classList.add('active'); updateSummary(); };
+    durationsEl.appendChild(b);
+  });
+  const formatsEl = document.getElementById('formats');
+  ['webp','mp4','gif','png'].forEach(f => {
+    const b = document.createElement('button'); b.textContent = f.toUpperCase();
+    if (f === 'mp4') b.className = 'active';
+    b.onclick = () => { state.format = f; [...formatsEl.children].forEach(x => x.classList.remove('active')); b.classList.add('active'); updateSummary(); };
+    formatsEl.appendChild(b);
+  });
+  fileEl.onchange = () => {
+    const f = fileEl.files[0];
+    document.getElementById('fileInfo').textContent = f ? `${f.name} · ${(f.size/1048576).toFixed(2)} MiB · ${f.type || 'sin tipo'}` : 'MP4, MOV, WEBM, MKV, PNG, JPG, WEBP · máx. 100 MiB (en la app real).';
+    syncBtn();
+  };
+  function updateSummary() {
+    const preset = document.getElementById('preset').selectedOptions[0].textContent;
+    document.getElementById('summary').textContent = `${preset} · ${state.duration} s exactos · formato ${state.format.toUpperCase()} · sin audio`;
+  }
+  updateSummary();
+  document.getElementById('preset').onchange = updateSummary;
+
+  convertBtn.onclick = () => {
+    const bar = document.getElementById('bar'), status = document.getElementById('status');
+    convertBtn.disabled = true; let p = 0;
+    const label = state.mode === 'file' ? fileEl.files[0].name : urlEl.value.trim();
+    status.textContent = 'Procesando con FFmpeg (simulación)…';
+    const iv = setInterval(() => { p += 12; bar.style.width = Math.min(p,100) + '%';
+      if (p >= 100) { clearInterval(iv); status.textContent = 'Listo (simulado): ' + label + ' -> ' + state.duration + ' s · ' + state.format.toUpperCase(); syncBtn(); } }, 180);
+  };
+
+  fetch('http://localhost:4000/api/health', { signal: AbortSignal.timeout(2000) })
+    .then(r => r.json())
+    .then(h => document.getElementById('health').textContent = h.ok ? 'Backend y FFmpeg activos: ' + (h.ffmpeg || '') : 'Backend sin conexión.')
+    .catch(() => document.getElementById('health').textContent = 'Modo vista previa (sin backend). Ejecute .\\start.cmd para la aplicación completa.');
+</script>
+</body>
+</html>

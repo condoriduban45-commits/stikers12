@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Requerido en Android 11+ (API 30+) para consultar e invocar WhatsApp / WhatsApp Business -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="com.whatsapp.intent.action.ENABLE_STICKER_PACK" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Sticker Pro"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.StickerPro">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:label="Sticker Pro">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          ContentProvider oficial para WhatsApp Stickers.
+          exported=true es obligatorio para que WhatsApp consulte metadata, stickers
+          y lea los assets vía openAssetFile(). No debe restringirse con permisos
+          de lectura propios de la app.
+        -->
+        <provider
+            android:name=".provider.StickerContentProvider"
+            android:authorities="com.stickerpro.provider"
+            android:exported="true"
+            android:enabled="true"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

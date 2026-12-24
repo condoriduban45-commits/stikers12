@@ -1,0 +1,14 @@
+# Alternativa con Caddy (HTTPS automatico con Let's Encrypt)
+app.tudominio.com {
+    root * /var/www/sticker-pro/frontend/dist
+    encode gzip
+    try_files {path} /index.html
+    file_server
+}
+
+api.tudominio.com {
+    request_body {
+        max_size 110MB
+    }
+    reverse_proxy 127.0.0.1:4000
+}
