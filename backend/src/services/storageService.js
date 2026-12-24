@@ -1,14 +1,14 @@
 'use strict';
 /**
- * Abstracción de almacenamiento para resultados temporales:
- * - Producción (Cloudflare R2 vía S3 API) cuando R2_ENDPOINT, R2_BUCKET,
- *   R2_ACCESS_KEY_ID y R2_SECRET_ACCESS_KEY están configurados.
+ * Abstracción de almacenamiento compatible con S3 (Backblaze B2 / Cloudflare R2):
+ * - Producción cuando R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID y R2_SECRET_ACCESS_KEY
+ *   están configurados (mantiene nombres R2_* por compatibilidad con el proyecto).
  * - Desarrollo local (disco local OUTPUT_DIR) en caso contrario.
  */
 const fs = require('fs');
 const path = require('path');
 
-let r2Client = null;
+let s3Client = null;
 let S3Commands = null;
 
 function isR2Configured() {
@@ -24,20 +24,39 @@ function getStorageDriver() {
   return isR2Configured() ? 'r2' : 'local';
 }
 
-function getR2Client() {
-  if (r2Client) return r2Client;
+function resolveS3Region(endpoint) {
+  if (process.env.R2_REGION) return process.env.R2_REGION.trim();
+  if (process.env.S3_REGION) return process.env.S3_REGION.trim();
+  const match = String(endpoint || '').match(/s3\.([a-z0-9-]+)\.backblazeb2\.com/i);
+  return match ? match[1] : 'auto';
+}
+
+function getS3Client() {
+  if (s3Client) return s3Client;
   const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
   const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
   S3Commands = { PutObjectCommand, GetObjectCommand, DeleteObjectCommand, getSignedUrl };
-  r2Client = new S3Client({
-    region: 'auto',
-    endpoint: process.env.R2_ENDPOINT,
+
+  const endpoint = String(process.env.R2_ENDPOINT || '').trim();
+  const isB2 = /backblazeb2\.com/i.test(endpoint);
+  const region = resolveS3Region(endpoint);
+
+  s3Client = new S3Client({
+    region,
+    endpoint,
+    forcePathStyle: isB2,
+    ...(isB2
+      ? {
+          requestChecksumCalculation: 'WHEN_REQUIRED',
+          responseChecksumValidation: 'WHEN_REQUIRED'
+        }
+      : {}),
     credentials: {
       accessKeyId: process.env.R2_ACCESS_KEY_ID,
       secretAccessKey: process.env.R2_SECRET_ACCESS_KEY
     }
   });
-  return r2Client;
+  return s3Client;
 }
 
 const MIME_MAP = {
@@ -49,16 +68,18 @@ const MIME_MAP = {
 
 async function saveOutput({ localPath, key, format, outputDir }) {
   if (isR2Configured()) {
-    const client = getR2Client();
+    const client = getS3Client();
     const { PutObjectCommand } = S3Commands;
+    const size = fs.statSync(localPath).size;
     const body = fs.createReadStream(localPath);
     await client.send(new PutObjectCommand({
       Bucket: process.env.R2_BUCKET,
       Key: key,
       Body: body,
+      ContentLength: size,
       ContentType: MIME_MAP[format] || 'application/octet-stream'
     }));
-    // En Render (disco efímero) borramos el archivo local inmediatamente tras subir a R2.
+    // En Render (disco efímero) borramos el archivo local inmediatamente tras subir.
     if (fs.existsSync(localPath)) {
       try { fs.unlinkSync(localPath); } catch (_) {}
     }
@@ -75,7 +96,7 @@ async function saveOutput({ localPath, key, format, outputDir }) {
 
 async function getDownloadTarget({ storage, fileName, outputDir }) {
   if (storage?.driver === 'r2' && isR2Configured()) {
-    const client = getR2Client();
+    const client = getS3Client();
     const { GetObjectCommand, getSignedUrl } = S3Commands;
     const cmd = new GetObjectCommand({
       Bucket: process.env.R2_BUCKET,
@@ -98,7 +119,7 @@ async function deleteOutput({ storage, outputDir }) {
   if (!storage) return;
   if (storage.driver === 'r2' && isR2Configured()) {
     try {
-      const client = getR2Client();
+      const client = getS3Client();
       const { DeleteObjectCommand } = S3Commands;
       await client.send(new DeleteObjectCommand({
         Bucket: process.env.R2_BUCKET,
@@ -119,6 +140,7 @@ async function deleteOutput({ storage, outputDir }) {
 module.exports = {
   isR2Configured,
   getStorageDriver,
+  resolveS3Region,
   saveOutput,
   getDownloadTarget,
   deleteOutput
