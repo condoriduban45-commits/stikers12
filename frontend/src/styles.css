@@ -1,5 +1,7 @@
 :root { color-scheme: dark; --bg:#0b0f17; --card:#141b2a; --line:#26324d; --text:#e8edf7; --muted:#9fb0ca; --accent:#ff4d8d; --accent2:#25d0ff; --ok:#22c55e; }
 * { box-sizing:border-box; }
+button, a { touch-action: manipulation; }
+.tab, .chips button, .download, .ghost, .cta { min-height:44px; }
 body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:radial-gradient(900px 500px at 15% -10%, #3a1040 0%, transparent 55%), radial-gradient(800px 500px at 95% 0%, #063a4a 0%, transparent 50%), var(--bg); color:var(--text); }
 .wrap { max-width: 860px; margin: 0 auto; padding: 32px 18px 48px; }
 h1 { margin:0 0 8px; font-size: clamp(26px, 5vw, 40px); }

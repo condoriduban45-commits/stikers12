@@ -21,7 +21,6 @@ Check 'frontend/.env'  (Test-Path "$Root\frontend\.env")
 Check 'backend deps'   (Test-Path "$Root\backend\node_modules")
 Check 'frontend deps' (Test-Path "$Root\frontend\node_modules")
 Check 'frontend/dist' (Test-Path "$Root\frontend\dist\index.html")
-Check 'Android'        (Test-Path "$Root\android\app\src\main\AndroidManifest.xml")
 foreach ($p in 4000,5173) {
     $busy = $null -ne (Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue)
     $portMsg = if ($busy) { '(en uso: servidor activo)' } else { '(libre)' }

@@ -13,7 +13,7 @@ import {
   Loader2,
   RefreshCw,
   Scissors,
-  Smartphone,
+  Share2,
   Sparkles,
   Trash2,
   Upload,
@@ -241,15 +241,36 @@ export default function App() {
   const opusHref = job?.output?.audio?.downloadUrl && jobToken
     ? `${API}${job.output.audio.downloadUrl}?token=${encodeURIComponent(jobToken)}`
     : '';
-  const apiBaseForApp = API || (typeof window !== 'undefined' ? window.location.origin : '');
-  const androidDeepLink = job?.id && jobToken
-    ? `stickerpro://import?jobId=${encodeURIComponent(job.id)}&token=${encodeURIComponent(jobToken)}&api=${encodeURIComponent(apiBaseForApp)}`
+  const packHref = job?.output?.packUrl && jobToken
+    ? `${API}${job.output.packUrl}?token=${encodeURIComponent(jobToken)}`
     : '';
+  const canWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  async function onShareFiles() {
+    if (!webpHref || !canWebShare) return;
+    try {
+      const files = [];
+      const wRes = await fetch(webpHref);
+      const wBlob = await wRes.blob();
+      files.push(new File([wBlob], job.output.file || 'sticker.webp', { type: 'image/webp' }));
+      if (opusHref) {
+        const aRes = await fetch(opusHref);
+        const aBlob = await aRes.blob();
+        files.push(new File([aBlob], job.output.audio?.file || 'sound.opus', { type: 'audio/ogg' }));
+      }
+      if (navigator.canShare && !navigator.canShare({ files })) {
+        await navigator.share({ title: 'Sticker WhatsApp', url: webpHref });
+      } else {
+        await navigator.share({ title: 'Sticker WhatsApp + Audio Opus', files });
+      }
+    } catch (e) {
+      if (e?.name !== 'AbortError') setError(e.message || 'No se pudo compartir desde este navegador.');
+    }
+  }
 
   async function onCopyImportCode() {
-    if (!job?.id || !jobToken) return;
-    const payload = JSON.stringify({ api: apiBaseForApp, jobId: job.id, token: jobToken });
-    await navigator.clipboard?.writeText(payload).catch(() => {});
+    if (!packHref) return;
+    await navigator.clipboard?.writeText(packHref).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   }
@@ -462,21 +483,29 @@ export default function App() {
                       <span>Descargar Opus</span>
                     </a>
                   )}
+                  {packHref && (
+                    <a className="download secondary" href={packHref} download={`${job.output.file}.pack.json`}>
+                      <Download size={16} aria-hidden="true" />
+                      <span>Descargar Paquete JSON</span>
+                    </a>
+                  )}
                 </div>
 
                 <div className="wa-box">
                   <p className="wa-note">
-                    <Smartphone size={15} aria-hidden="true" />
-                    <span>Los navegadores web no pueden registrar packs directamente en WhatsApp. Usa la app complementaria <strong>Sticker Pro (Android)</strong> para incorporarlo mediante <code>StickerContentProvider</code>:</span>
+                    <AlertTriangle size={15} aria-hidden="true" />
+                    <span><strong>Limitación de WhatsApp Web/Móvil:</strong> WhatsApp no permite importar paquetes de stickers con sonido directamente desde una página web (requiere una app nativa). Desde aquí puedes descargar los archivos oficiales o compartirlos desde Chrome Android:</span>
                   </p>
                   <div className="btn-row">
-                    <a className="cta small-cta" href={androidDeepLink}>
-                      <Smartphone size={16} aria-hidden="true" />
-                      <span>Agregar a WhatsApp (App Android)</span>
-                    </a>
+                    {canWebShare && (
+                      <button type="button" className="cta small-cta" onClick={onShareFiles}>
+                        <Share2 size={16} aria-hidden="true" />
+                        <span>Compartir archivos (Móvil)</span>
+                      </button>
+                    )}
                     <button type="button" className="ghost" onClick={onCopyImportCode}>
                       {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-                      <span>{copied ? 'Código copiado' : 'Copiar código de pack'}</span>
+                      <span>{copied ? 'Enlace de paquete copiado' : 'Copiar enlace del paquete'}</span>
                     </button>
                   </div>
                 </div>

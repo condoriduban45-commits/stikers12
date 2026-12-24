@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.StickerPro" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">#FF4D8D</item>
-        <item name="colorAccent">#25D0FF</item>
-    </style>
-</resources>
