@@ -11,7 +11,7 @@ import com.stickerpro.model.StickerPack
 import com.stickerpro.model.StickerProviderContract
 
 /**
- * ContentProvider oficial compatible con WhatsApp Stickers:
+ * ContentProvider oficial compatible con WhatsApp Stickers y Sticker Sounds:
  *  - content://com.stickerpro.provider/metadata
  *  - content://com.stickerpro.provider/metadata/{identifier}
  *  - content://com.stickerpro.provider/stickers/{identifier}
@@ -45,7 +45,7 @@ class StickerContentProvider : ContentProvider() {
                 val pack = store.getPack(id) ?: return null
                 val cursor = MatrixCursor(STICKER_COLUMNS)
                 pack.stickers.forEach { s ->
-                    cursor.addRow(arrayOf<Any?>(s.imageFileName, s.emojis.joinToString(",")))
+                    cursor.addRow(arrayOf<Any?>(s.imageFileName, s.emojis.joinToString(","), s.soundFileName))
                 }
                 cursor
             }
@@ -68,7 +68,15 @@ class StickerContentProvider : ContentProvider() {
         METADATA -> "vnd.android.cursor.dir/vnd.${StickerProviderContract.AUTHORITY}.${StickerProviderContract.METADATA}"
         METADATA_ITEM -> "vnd.android.cursor.item/vnd.${StickerProviderContract.AUTHORITY}.${StickerProviderContract.METADATA}"
         STICKERS -> "vnd.android.cursor.dir/vnd.${StickerProviderContract.AUTHORITY}.${StickerProviderContract.STICKERS}"
-        STICKERS_ASSET -> if (uri.lastPathSegment?.endsWith(".png", ignoreCase = true) == true) "image/png" else "image/webp"
+        STICKERS_ASSET -> {
+            val name = uri.lastPathSegment?.lowercase().orEmpty()
+            when {
+                name.endsWith(".opus") -> "audio/ogg"
+                name.endsWith(".m4a") -> "audio/mp4"
+                name.endsWith(".png") -> "image/png"
+                else -> "image/webp"
+            }
+        }
         else -> null
     }
 
@@ -136,7 +144,8 @@ class StickerContentProvider : ContentProvider() {
 
         private val STICKER_COLUMNS = arrayOf(
             "sticker_file_name",
-            "sticker_emoji"
+            "sticker_emoji",
+            "sticker_sound_file_name"
         )
     }
 }

@@ -1,6 +1,7 @@
 'use strict';
 const { spawn } = require('child_process');
 const fs = require('fs');
+const { WHATSAPP_LIMITS } = require('../utils/presets');
 
 let cachedFfmpeg = null;
 function getFfmpegPath() {
@@ -40,8 +41,7 @@ function runFfmpeg(args, { timeoutMs = 120000 } = {}) {
 }
 
 /**
- * Obtiene duración, dimensiones y presencia de pista de audio parseando `ffmpeg -i`
- * (no depende de ffprobe, que no viene en ffmpeg-static).
+ * Obtiene duración, dimensiones y presencia de pista de audio parseando `ffmpeg -i`.
  */
 async function probe(filePath) {
   const bin = getFfmpegPath();
@@ -54,7 +54,7 @@ async function probe(filePath) {
       const durMatch = out.match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
       const dimMatch = out.match(/(\d{2,5})x(\d{2,5})/);
       const hasAudio = /Stream\s+#\d+:\d+[^:]*:\s*Audio:/i.test(out);
-      if (!durMatch && !dimMatch) {
+      if (!durMatch && !dimMatch && !hasAudio) {
         return reject(new Error('Archivo no reconocido por FFmpeg (¿formato válido y completo?)'));
       }
       const duration = durMatch
@@ -71,66 +71,92 @@ async function probe(filePath) {
   });
 }
 
-/** Filtro de escala/corte: rellena el lienzo destino (pad) sin deformar. */
+/** Filtro de escala/pad exacto a 512x512 para stickers de WhatsApp. */
 function scalePadFilter(preset) {
-  const { width: W, height: H } = preset;
-  return `scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,fps=${preset.fps}`;
+  const W = preset?.width || WHATSAPP_LIMITS.width;
+  const H = preset?.height || WHATSAPP_LIMITS.height;
+  const fps = preset?.fps || 15;
+  return `scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,fps=${fps}`;
 }
 
 /**
- * Convierte / recorta un video desde `startTime` con duración `duration` (1-30 s).
- * - WebP y GIF mantienen `-an` (no soportan pista de audio).
- * - MP4 conserva el audio original en AAC cuando `hasAudio` es true y mantiene sincronización.
+ * Convierte un fragmento (<= 10 s) a WebP animado 512x512 cumpliendo:
+ * - Resolución exacta 512x512
+ * - Duración mínima de frame >= 8 ms (fps <= 15 => >= 66 ms/frame)
+ * - Peso máximo <= 500 KB mediante optimización automática de FPS y calidad.
  */
-async function convertVideo({ inputPath, outputPath, preset, duration, startTime = 0, format, hasAudio = false }) {
-  const effectiveFormat = format || preset.format;
-  const filter = scalePadFilter(preset);
+async function convertToWhatsAppStickerWebp({ inputPath, outputPath, startTime = 0, duration = 5 }) {
   const ss = String(Math.max(0, Number(startTime) || 0));
-  const dur = String(duration);
+  const dur = String(Math.min(WHATSAPP_LIMITS.maxDuration, Math.max(1, Number(duration) || 5)));
 
-  if (effectiveFormat === 'webp') {
-    return runFfmpeg([
+  const profiles = [
+    { fps: 15, q: 70 },
+    { fps: 12, q: 55 },
+    { fps: 10, q: 40 },
+    { fps: 8, q: 25 },
+    { fps: 6, q: 18 }
+  ];
+
+  let lastSize = 0;
+  for (const prof of profiles) {
+    const filter = scalePadFilter({ width: 512, height: 512, fps: prof.fps });
+    await runFfmpeg([
       '-y', '-ss', ss, '-t', dur,
       '-i', inputPath,
       '-vf', filter,
       '-an', '-loop', '0',
-      '-c:v', 'libwebp', '-lossless', '0', '-q:v', '70', outputPath
+      '-c:v', 'libwebp', '-lossless', '0', '-q:v', String(prof.q),
+      '-preset', 'picture',
+      '-map_metadata', '-1',
+      outputPath
     ]);
+    lastSize = fs.statSync(outputPath).size;
+    if (lastSize <= WHATSAPP_LIMITS.maxWebpBytes) {
+      return { sizeBytes: lastSize, fps: prof.fps, quality: prof.q };
+    }
   }
-  if (effectiveFormat === 'gif') {
-    return runFfmpeg([
-      '-y', '-ss', ss, '-t', dur,
-      '-i', inputPath,
-      '-vf', `${filter},split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4`,
-      '-an', outputPath
-    ]);
-  }
-
-  // mp4: conserva audio en AAC sincronizado si el origen tiene audio; si no, usa -an.
-  const args = [
-    '-y', '-ss', ss, '-t', dur,
-    '-i', inputPath,
-    '-vf', filter,
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
-    '-movflags', '+faststart', '-b:v', preset.videoBitrate,
-    '-r', String(preset.fps)
-  ];
-  if (hasAudio) {
-    args.push('-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-af', 'aresample=async=1:first_pts=0', '-shortest');
-  } else {
-    args.push('-an');
-  }
-  args.push(outputPath);
-  return runFfmpeg(args);
+  throw new Error(
+    `El sticker WebP pesa ${(lastSize / 1024).toFixed(1)} KiB y supera el límite oficial de WhatsApp (500 KiB). Reduzca la duración.`
+  );
 }
 
-/** Imagen -> sticker estático (PNG) o WebP de un solo fotograma. */
-async function imageToSticker({ inputPath, outputPath, preset }) {
-  const filter = `scale=${preset.width}:${preset.height}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${preset.width}:${preset.height}:(ow-iw)/2:(oh-ih)/2:color=black`;
-  if (outputPath.endsWith('.webp')) {
-    return runFfmpeg(['-y', '-i', inputPath, '-vf', filter, '-frames:v', '1', '-c:v', 'libwebp', '-q:v', '70', outputPath]);
+/**
+ * Extrae y codifica el audio oficial de WhatsApp Sticker Sounds en Ogg Opus (.opus):
+ * - Mono (-ac 1), normalizado (loudnorm) y remuestreado a 48 kHz sin huecos Ogg (aresample=48000:async=1:first_pts=0)
+ * - Duración <= 10 s y peso <= 256 KB
+ */
+async function extractWhatsAppStickerOpus({ inputPath, outputPath, startTime = 0, duration = 5 }) {
+  const ss = String(Math.max(0, Number(startTime) || 0));
+  const dur = String(Math.min(WHATSAPP_LIMITS.maxDuration, Math.max(1, Number(duration) || 5)));
+
+  for (const bitrate of ['32k', '24k', '16k']) {
+    await runFfmpeg([
+      '-y', '-ss', ss, '-t', dur,
+      '-i', inputPath,
+      '-vn',
+      '-ac', '1',
+      '-af', 'loudnorm,aresample=48000:async=1:first_pts=0',
+      '-c:a', 'libopus',
+      '-b:a', bitrate,
+      '-map_metadata', '-1',
+      outputPath
+    ]);
+    const size = fs.statSync(outputPath).size;
+    if (size <= WHATSAPP_LIMITS.maxAudioBytes) {
+      return { sizeBytes: size, bitrate };
+    }
   }
-  return runFfmpeg(['-y', '-i', inputPath, '-vf', filter, '-frames:v', '1', '-update', '1', outputPath]);
+  const finalSize = fs.statSync(outputPath).size;
+  throw new Error(`El audio Opus pesa ${(finalSize / 1024).toFixed(1)} KiB y supera el límite de WhatsApp (256 KiB).`);
+}
+
+/** Imagen -> sticker estático WebP 512x512 (<= 500 KB). */
+async function imageToSticker({ inputPath, outputPath }) {
+  const filter = 'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black';
+  for (const q of [75, 55, 35]) {
+    await runFfmpeg(['-y', '-i', inputPath, '-vf', filter, '-frames:v', '1', '-c:v', 'libwebp', '-q:v', String(q), '-map_metadata', '-1', outputPath]);
+    if (fs.statSync(outputPath).size <= WHATSAPP_LIMITS.maxWebpBytes) return;
+  }
 }
 
 async function isFfmpegAvailable() {
@@ -142,4 +168,13 @@ async function isFfmpegAvailable() {
   }
 }
 
-module.exports = { getFfmpegPath, runFfmpeg, probe, convertVideo, imageToSticker, isFfmpegAvailable, scalePadFilter };
+module.exports = {
+  getFfmpegPath,
+  runFfmpeg,
+  probe,
+  convertToWhatsAppStickerWebp,
+  extractWhatsAppStickerOpus,
+  imageToSticker,
+  isFfmpegAvailable,
+  scalePadFilter
+};

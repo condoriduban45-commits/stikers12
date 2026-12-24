@@ -6,7 +6,8 @@ package com.stickerpro.model
  */
 data class Sticker(
     val imageFileName: String,
-    val emojis: List<String> = emptyList()
+    val emojis: List<String> = emptyList(),
+    val soundFileName: String = ""
 )
 
 /** Metadatos de un sticker pack según el protocolo oficial de WhatsApp Stickers. */

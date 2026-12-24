@@ -2,8 +2,11 @@
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
-const { convertVideo, imageToSticker, probe } = require('./ffmpegService');
-const { getPreset, isAllowedDuration, isValidStartTime, sanitizeFilename } = require('../utils/presets');
+const { convertToWhatsAppStickerWebp, extractWhatsAppStickerOpus, imageToSticker, probe } = require('./ffmpegService');
+const {
+  MIN_DURATION, MAX_DURATION, MAX_INPUT_WINDOW_SECONDS,
+  getPreset, isAllowedDuration, isValidStartTime, sanitizeFilename
+} = require('../utils/presets');
 const { saveOutput, deleteOutput } = require('./storageService');
 const { hashToken, verifyToken, saveJob, getJobById, deleteJobById, deleteExpiredJobs } = require('./jobStore');
 
@@ -21,8 +24,8 @@ async function createJob(input, { outputDir } = {}) {
       kind: input.kind, // 'video' | 'image'
       startTime: input.startTime ?? 0,
       duration: input.duration ?? null,
-      preset: input.preset,
-      format: input.format
+      preset: 'whatsapp',
+      format: 'webp'
     },
     output: null,
     storage: null,
@@ -54,8 +57,12 @@ function sanitizeJob(job) {
           width: job.output.width,
           height: job.output.height,
           duration: job.output.duration,
+          animated: Boolean(job.output.animated),
+          fps: job.output.fps ?? null,
           hasAudio: Boolean(job.output.hasAudio),
-          downloadUrl: job.output.downloadUrl
+          downloadUrl: job.output.downloadUrl,
+          audio: job.output.audio || null,
+          packUrl: job.output.packUrl || null
         }
       : null,
     error: job.error,
@@ -70,21 +77,23 @@ async function touch(job) {
 }
 
 async function processJob(job, { inputPath, outputDir }) {
+  let webpPath = null;
+  let opusPath = null;
   try {
     job.status = 'processing';
     await touch(job);
 
-    const preset = getPreset(job.input.preset);
-    if (!preset) throw new Error(`Preset desconocido: ${job.input.preset}`);
-
     const startTime = Number(job.input.startTime || 0);
-    const base = `${sanitizeFilename(job.input.originalName)}-${job.input.duration || 'img'}s-${preset.id}-${job.id.slice(0, 8)}`;
-    const ext = job.input.kind === 'image' ? (job.input.format === 'webp' ? 'webp' : 'png') : job.input.format;
-    const outputPath = path.join(outputDir, `${base}.${ext}`);
+    const base = `${sanitizeFilename(job.input.originalName)}-${job.id.slice(0, 8)}`;
+    webpPath = path.join(outputDir, `${base}.webp`);
 
-    let outputHasAudio = false;
+    let animated = false;
+    let fps = null;
+    let audioInfo = null;
+    let audioKey = null;
+
     if (job.input.kind === 'image') {
-      await imageToSticker({ inputPath, outputPath, preset });
+      await imageToSticker({ inputPath, outputPath: webpPath });
     } else {
       const meta = await probe(inputPath);
       job.sourceDuration = meta.duration;
@@ -101,55 +110,79 @@ async function processJob(job, { inputPath, outputDir }) {
         }
       }
 
-      const preserveAudio = ext === 'mp4' && Boolean(meta.hasAudio);
-      await convertVideo({
+      // 1. Conversión a WebP animado 512x512 <= 500 KB
+      const webpRes = await convertToWhatsAppStickerWebp({
         inputPath,
-        outputPath,
-        preset,
-        duration: job.input.duration,
+        outputPath: webpPath,
         startTime,
-        format: job.input.format,
-        hasAudio: preserveAudio
+        duration: job.input.duration
       });
-      outputHasAudio = preserveAudio;
+      animated = true;
+      fps = webpRes.fps;
+
+      // 2. Extracción y codificación oficial Ogg Opus (.opus <= 256 KB, <= 10 s) si hay audio
+      if (meta.hasAudio) {
+        opusPath = path.join(outputDir, `${base}.opus`);
+        const opusRes = await extractWhatsAppStickerOpus({
+          inputPath,
+          outputPath: opusPath,
+          startTime,
+          duration: job.input.duration
+        });
+        const opusProbe = await probe(opusPath).catch(() => ({ duration: job.input.duration, hasAudio: true }));
+        const savedOpus = await saveOutput({
+          localPath: opusPath,
+          key: `${job.id}/${path.basename(opusPath)}`,
+          format: 'opus',
+          outputDir
+        });
+        audioKey = savedOpus.key;
+        audioInfo = {
+          file: path.basename(opusPath),
+          format: 'opus',
+          sizeBytes: opusRes.sizeBytes,
+          bitrate: opusRes.bitrate,
+          duration: opusProbe.duration ?? job.input.duration,
+          downloadUrl: `/api/jobs/${job.id}/audio`
+        };
+      }
     }
 
-    if (!fs.existsSync(outputPath)) throw new Error('FFmpeg no generó el archivo de salida');
-    const stat = fs.statSync(outputPath);
-    const outMeta = await probe(outputPath).catch(() => ({
-      duration: null,
-      width: preset.width,
-      height: preset.height,
-      hasAudio: outputHasAudio
-    }));
+    if (!fs.existsSync(webpPath)) throw new Error('FFmpeg no generó el sticker WebP de salida.');
+    const webpStat = fs.statSync(webpPath);
 
-    if (preset.id === 'whatsapp' && ext === 'webp' && stat.size > 500 * 1024) {
-      const warnMsg = `El WebP pesa ${(stat.size / 1024).toFixed(0)} KiB (WhatsApp exige <= 500 KiB para stickers animados).`;
-      job.warning = job.warning ? `${job.warning} ${warnMsg}` : warnMsg;
-    }
-
-    const storage = await saveOutput({
-      localPath: outputPath,
-      key: `${job.id}/${path.basename(outputPath)}`,
-      format: ext,
+    const savedWebp = await saveOutput({
+      localPath: webpPath,
+      key: `${job.id}/${path.basename(webpPath)}`,
+      format: 'webp',
       outputDir
     });
 
     job.status = 'completed';
-    job.storage = storage;
+    job.storage = {
+      driver: savedWebp.driver,
+      key: savedWebp.key,
+      audioKey
+    };
     job.output = {
-      file: path.basename(outputPath),
-      format: ext,
-      sizeBytes: stat.size,
-      width: outMeta.width ?? preset.width,
-      height: outMeta.height ?? preset.height,
-      duration: outMeta.duration,
-      hasAudio: ext === 'mp4' ? Boolean(outMeta.hasAudio) : false,
-      downloadUrl: `/api/jobs/${job.id}/download`
+      file: path.basename(webpPath),
+      format: 'webp',
+      sizeBytes: webpStat.size,
+      width: 512,
+      height: 512,
+      duration: job.input.kind === 'image' ? null : job.input.duration,
+      animated,
+      fps,
+      hasAudio: Boolean(audioInfo),
+      downloadUrl: `/api/jobs/${job.id}/download`,
+      audio: audioInfo,
+      packUrl: `/api/jobs/${job.id}/pack`
     };
     await touch(job);
     return job;
   } catch (err) {
+    if (webpPath && fs.existsSync(webpPath)) try { fs.unlinkSync(webpPath); } catch (_) {}
+    if (opusPath && fs.existsSync(opusPath)) try { fs.unlinkSync(opusPath); } catch (_) {}
     job.status = 'failed';
     job.error = err.message || String(err);
     await touch(job);
@@ -161,14 +194,17 @@ async function processJob(job, { inputPath, outputDir }) {
   }
 }
 
-/** Valida la entrada de una conversión. Devuelve {ok, errors[], kind, preset, format, duration, startTime}. */
+/** Valida la entrada de una conversión de sticker oficial de WhatsApp. */
 function validateConversion({ file, fields }) {
   const errors = [];
   if (!file) errors.push('Falta el archivo (campo "file").');
   const preset = getPreset(fields.preset || 'whatsapp');
-  if (!preset) errors.push(`Preset desconocido: "${fields.preset}".`);
-  const format = (fields.format || preset?.format || 'webp').toLowerCase();
-  if (!['webp', 'mp4', 'gif', 'png'].includes(format)) errors.push(`Formato no permitido: "${fields.format}".`);
+  if (!preset) errors.push(`Preset no soportado: "${fields.preset}". Use "whatsapp".`);
+
+  const format = String(fields.format || 'webp').toLowerCase();
+  if (format !== 'webp') {
+    errors.push(`Formato no permitido para stickers de WhatsApp: "${fields.format}". Solo se genera WebP + Opus.`);
+  }
 
   let isImage = false;
   let isVideo = false;
@@ -181,23 +217,26 @@ function validateConversion({ file, fields }) {
     if (isImage && fields.kind === 'video') errors.push('El archivo es una imagen; use kind=image.');
   }
 
-  let duration = Number(fields.duration);
+  let duration = Number(fields.duration ?? 5);
   if (!isImage) {
     if (!isAllowedDuration(duration)) {
-      errors.push(`Duración no permitida: "${fields.duration}". Debe estar entre 1 y 30 segundos.`);
+      errors.push(`Duración no permitida: "${fields.duration}". El sticker WhatsApp debe durar entre ${MIN_DURATION} y ${MAX_DURATION} segundos.`);
     }
-  } else if (!Number.isFinite(duration) || duration <= 0) {
-    duration = 5;
+  } else {
+    duration = 1;
   }
 
   if (!isValidStartTime(fields.startTime)) {
     errors.push(`Tiempo de inicio inválido: "${fields.startTime}". Debe ser un número >= 0.`);
   }
   const startTime = Number(fields.startTime || 0);
+  if (!isImage && startTime + duration > MAX_INPUT_WINDOW_SECONDS + 0.05 && fields.enforceWindow20 === 'true') {
+    errors.push(`La ventana de recorte debe estar dentro de los ${MAX_INPUT_WINDOW_SECONDS} s seleccionados.`);
+  }
 
   if (errors.length) return { ok: false, errors };
   const kind = isImage ? 'image' : 'video';
-  return { ok: true, kind, preset: preset.id, format, duration, startTime };
+  return { ok: true, kind, preset: 'whatsapp', format: 'webp', duration, startTime };
 }
 
 async function cleanupExpiredJobs(cutoffMs, outputDir) {

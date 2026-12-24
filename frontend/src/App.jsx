@@ -2,17 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
-  FileOutput,
   Film,
   Image as ImageIcon,
   Link2,
   Loader2,
   RefreshCw,
   Scissors,
-  Sliders,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -21,16 +22,8 @@ import {
 } from 'lucide-react';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-const QUICK_DURATIONS = [5, 10, 15, 20, 30];
-const STORAGE_KEY = 'sticker_pro_my_jobs_v1';
-const PRESETS = [
-  { id: 'whatsapp', label: 'WhatsApp · Sticker WebP 512×512', format: 'webp', note: 'WhatsApp exige <= 500 KiB y recomienda <= 3 s para stickers animados WebP.' },
-  { id: 'whatsapp_video', label: 'WhatsApp / Estado · MP4 720×720', format: 'mp4' },
-  { id: 'tiktok', label: 'TikTok · MP4 vertical 720×1280', format: 'mp4' },
-  { id: 'instagram', label: 'Instagram / Reels · MP4 720×1280', format: 'mp4' },
-  { id: 'square', label: 'Cuadrado · MP4 512×512', format: 'mp4' }
-];
-const FORMATS = ['webp', 'mp4', 'gif', 'png'];
+const QUICK_DURATIONS = [1, 3, 5, 8, 10];
+const STORAGE_KEY = 'sticker_pro_my_jobs_v2';
 
 async function api(path, options) {
   const res = await fetch(`${API}${path}`, options);
@@ -57,12 +50,12 @@ function saveRefs(refs) {
 export default function App() {
   const [sourceMode, setSourceMode] = useState('file'); // 'file' | 'tiktok'
   const [file, setFile] = useState(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState('');
   const [sourceDuration, setSourceDuration] = useState(null);
   const [tiktokUrl, setTiktokUrl] = useState('');
-  const [startTime, setStartTime] = useState(0);
-  const [duration, setDuration] = useState(10);
-  const [presetId, setPresetId] = useState('tiktok');
-  const [format, setFormat] = useState('mp4');
+  const [windowStart, setWindowStart] = useState(0); // Inicio de ventana de entrada (hasta 20 s)
+  const [startTime, setStartTime] = useState(0);     // Inicio exacto del fragmento (<= 10 s)
+  const [duration, setDuration] = useState(5);       // Duración del sticker (1..10 s)
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('idle');
   const [job, setJob] = useState(null);
@@ -70,10 +63,16 @@ export default function App() {
   const [jobs, setJobs] = useState([]);
   const [health, setHealth] = useState(null);
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
   const inputRef = useRef(null);
 
-  const preset = PRESETS.find((p) => p.id === presetId) || PRESETS[0];
   const isImage = sourceMode === 'file' && file && file.type.startsWith('image/');
+
+  useEffect(() => {
+    return () => {
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    };
+  }, [videoPreviewUrl]);
 
   const refreshJobs = useCallback(async () => {
     const refs = loadSavedRefs();
@@ -104,8 +103,11 @@ export default function App() {
   }, [refreshJobs]);
 
   function onSelectFile(selected) {
+    if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    setVideoPreviewUrl('');
     setFile(selected || null);
     setSourceDuration(null);
+    setWindowStart(0);
     setStartTime(0);
     setError('');
     setJob(null);
@@ -113,15 +115,14 @@ export default function App() {
     setStatus('idle');
     if (selected && selected.type.startsWith('video/')) {
       const url = URL.createObjectURL(selected);
+      setVideoPreviewUrl(url);
       const v = document.createElement('video');
       v.preload = 'metadata';
       v.onloadedmetadata = () => {
         if (Number.isFinite(v.duration) && v.duration > 0) {
           setSourceDuration(v.duration);
         }
-        URL.revokeObjectURL(url);
       };
-      v.onerror = () => URL.revokeObjectURL(url);
       v.src = url;
     }
   }
@@ -146,21 +147,22 @@ export default function App() {
     setError('');
     setJob(null);
     setJobToken('');
+    setCopied(false);
 
     if (sourceMode === 'file' && !file) {
-      setError('Seleccione primero un video o una imagen.');
+      setError('Seleccione primero un video MP4 o una imagen.');
       return;
     }
     if (sourceMode === 'tiktok' && !tiktokUrl.trim()) {
-      setError('Pegue un enlace válido de TikTok (tiktok.com o vm.tiktok.com).');
+      setError('Pegue un enlace público válido de TikTok (tiktok.com o vm.tiktok.com).');
       return;
     }
 
     const durNum = Number(duration);
     const startNum = Number(startTime || 0);
     if (!isImage) {
-      if (!Number.isFinite(durNum) || durNum < 1 || durNum > 30) {
-        setError('La duración debe estar entre 1 y 30 segundos.');
+      if (!Number.isFinite(durNum) || durNum < 1 || durNum > 10) {
+        setError('El sticker oficial de WhatsApp debe durar entre 1 y 10 segundos.');
         return;
       }
       if (!Number.isFinite(startNum) || startNum < 0) {
@@ -180,15 +182,15 @@ export default function App() {
         const { res, data } = await api('/api/tiktok', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: tiktokUrl.trim(), preset: presetId, format, duration: durNum, startTime: startNum })
+          body: JSON.stringify({ url: tiktokUrl.trim(), format: 'webp', duration: durNum, startTime: startNum })
         });
         if (res.status !== 202) throw new Error('Respuesta inesperada del servidor.');
         resData = data;
       } else {
         const fd = new FormData();
         fd.append('file', file);
-        fd.append('preset', presetId);
-        fd.append('format', format);
+        fd.append('preset', 'whatsapp');
+        fd.append('format', 'webp');
         if (!isImage) {
           fd.append('duration', String(durNum));
           fd.append('startTime', String(startNum));
@@ -228,27 +230,46 @@ export default function App() {
     }
   }
 
+  const maxWindowStart = sourceDuration != null ? Math.max(0, Math.floor(sourceDuration - 1)) : 60;
+  const windowEnd = sourceDuration != null ? Math.min(sourceDuration, windowStart + 20) : windowStart + 20;
+  const maxFragmentStart = Math.max(windowStart, Math.floor(windowEnd - duration));
+
   const canConvert = sourceMode === 'file' ? Boolean(file) : Boolean(tiktokUrl.trim());
-  const downloadHref = job?.output?.downloadUrl && jobToken
+  const webpHref = job?.output?.downloadUrl && jobToken
     ? `${API}${job.output.downloadUrl}?token=${encodeURIComponent(jobToken)}`
     : '';
+  const opusHref = job?.output?.audio?.downloadUrl && jobToken
+    ? `${API}${job.output.audio.downloadUrl}?token=${encodeURIComponent(jobToken)}`
+    : '';
+  const apiBaseForApp = API || (typeof window !== 'undefined' ? window.location.origin : '');
+  const androidDeepLink = job?.id && jobToken
+    ? `stickerpro://import?jobId=${encodeURIComponent(job.id)}&token=${encodeURIComponent(jobToken)}&api=${encodeURIComponent(apiBaseForApp)}`
+    : '';
+
+  async function onCopyImportCode() {
+    if (!job?.id || !jobToken) return;
+    const payload = JSON.stringify({ api: apiBaseForApp, jobId: job.id, token: jobToken });
+    await navigator.clipboard?.writeText(payload).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  }
 
   return (
     <main className="wrap">
       <header>
         <h1 className="title-row">
           <Sparkles className="icon-accent" size={30} aria-hidden="true" />
-          <span>TikTok / WhatsApp <span className="grad">Sticker Pro</span></span>
+          <span>Stikers12 · <span className="grad">WhatsApp Stickers con Sonido</span></span>
         </h1>
-        <p>Convierte videos locales, imágenes o enlaces públicos de TikTok en stickers y clips de <strong>1 a 30 segundos</strong> conservando el audio AAC en MP4 mediante FFmpeg.</p>
+        <p>Importa un video MP4 o enlace de TikTok (ventana de hasta <strong>20 s</strong>), elige un fragmento de hasta <strong>10 s</strong> y genera un sticker oficial <strong>WebP 512×512</strong> (&le; 500 KB) con audio <strong>Ogg Opus</strong> (&le; 256 KB).</p>
         <p className="health" data-ok={health?.ok === true}>
           <Activity size={16} aria-hidden="true" />
           <span>
             {health == null
               ? 'Comprobando backend…'
               : health.ok
-                ? `Backend y FFmpeg activos (${health.storageDriver === 'r2' ? 'R2' : 'local'} · ${health.dbDriver === 'postgres' ? 'Neon' : 'memoria'})`
-                : 'Backend sin conexión: ejecute start.cmd o scripts/iniciar.ps1'}
+                ? `Backend y FFmpeg activos (${health.storageDriver === 'r2' ? 'Backblaze B2' : 'local'} · ${health.dbDriver === 'postgres' ? 'Neon' : 'memoria'})`
+                : 'Backend sin conexión: ejecute start.cmd o verifique el servidor'}
           </span>
         </p>
       </header>
@@ -262,49 +283,58 @@ export default function App() {
             className={`tab ${sourceMode === 'file' ? 'active' : ''}`}
             onClick={() => { setSourceMode('file'); setError(''); }}
           >
-            <Upload size={16} aria-hidden="true" /> Archivo local
+            <Upload size={16} aria-hidden="true" /> Video / Imagen local
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={sourceMode === 'tiktok'}
             className={`tab ${sourceMode === 'tiktok' ? 'active' : ''}`}
-            onClick={() => { setSourceMode('tiktok'); setError(''); if (format === 'png') setFormat('mp4'); }}
+            onClick={() => { setSourceMode('tiktok'); setError(''); }}
           >
             <Link2 size={16} aria-hidden="true" /> Enlace de TikTok
           </button>
         </div>
 
         {sourceMode === 'file' ? (
-          <label className={`drop ${file ? 'has' : ''}`} onClick={() => inputRef.current?.click()}>
-            <input
-              ref={inputRef}
-              type="file"
-              accept="video/*,image/*"
-              hidden
-              onChange={(e) => onSelectFile(e.target.files[0] || null)}
-            />
-            {isImage ? <ImageIcon size={28} className="icon-accent2" aria-hidden="true" /> : <Film size={28} className="icon-accent2" aria-hidden="true" />}
-            {file ? (
-              <>
-                <strong>{file.name}</strong>
-                <span>
-                  {(file.size / 1048576).toFixed(2)} MiB
-                  {sourceDuration != null ? ` · ${sourceDuration.toFixed(1)} s` : ''}
-                  {' · toque para cambiar'}
-                </span>
-              </>
-            ) : (
-              <>
-                <strong>Arrastre un video o imagen, o toque para elegir</strong>
-                <span>MP4, MOV, WEBM, MKV, PNG, JPG, WEBP · máx. 100 MiB</span>
-              </>
+          <>
+            <label className={`drop ${file ? 'has' : ''}`} onClick={() => inputRef.current?.click()}>
+              <input
+                ref={inputRef}
+                type="file"
+                accept="video/*,image/*"
+                hidden
+                onChange={(e) => onSelectFile(e.target.files[0] || null)}
+              />
+              {isImage ? <ImageIcon size={28} className="icon-accent2" aria-hidden="true" /> : <Film size={28} className="icon-accent2" aria-hidden="true" />}
+              {file ? (
+                <>
+                  <strong>{file.name}</strong>
+                  <span>
+                    {(file.size / 1048576).toFixed(2)} MiB
+                    {sourceDuration != null ? ` · ${sourceDuration.toFixed(1)} s` : ''}
+                    {' · toque para cambiar'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <strong>1. Arrastre un video MP4 o imagen, o toque para elegir</strong>
+                  <span>MP4, MOV, WEBM, MKV, PNG, JPG, WEBP · máx. 100 MiB</span>
+                </>
+              )}
+            </label>
+
+            {videoPreviewUrl && (
+              <div className="source-preview">
+                <span className="field-label"><Film size={15} aria-hidden="true" /> 2. Previsualización del video original</span>
+                <video src={videoPreviewUrl} controls playsInline />
+              </div>
             )}
-          </label>
+          </>
         ) : (
           <div className="tiktok-box">
             <label htmlFor="tiktok-url" className="field-label">
-              <Link2 size={16} aria-hidden="true" /> URL pública de TikTok
+              <Link2 size={16} aria-hidden="true" /> 1. URL pública de TikTok
             </label>
             <input
               id="tiktok-url"
@@ -314,69 +344,76 @@ export default function App() {
               value={tiktokUrl}
               onChange={(e) => { setTiktokUrl(e.target.value); setError(''); }}
             />
-            <small>Soporta enlaces completos y cortos (<code>vm.tiktok.com</code>, <code>vt.tiktok.com</code>). Si el video es privado o tiene bloqueo anti-bot, descárguelo y súbalo en la pestaña Archivo local.</small>
+            <small>Soporta enlaces completos y cortos (<code>vm.tiktok.com</code>, <code>vt.tiktok.com</code>). Si el video tiene bloqueo anti-bot, descárguelo y súbalo en Archivo local.</small>
           </div>
         )}
 
-        <fieldset>
-          <legend><Clock size={15} aria-hidden="true" /> Recorte: inicio y duración (1 a 30 s) {isImage ? '(solo videos)' : ''}</legend>
-          <div className="trim-grid">
-            <label className="trim-field">
-              <span>Inicio (segundos)</span>
-              <input
-                type="number"
-                min="0"
-                step="0.5"
-                max={sourceDuration != null ? Math.max(0, Math.floor(sourceDuration - 1)) : undefined}
-                disabled={!!isImage}
-                value={startTime}
-                onChange={(e) => setStartTime(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </label>
-            <label className="trim-field">
-              <span>Duración (1–30 s): <strong>{duration} s</strong></span>
-              <input
-                type="range"
-                min="1"
-                max="30"
-                step="1"
-                disabled={!!isImage}
-                value={duration}
-                onChange={(e) => setDuration(Number(e.target.value))}
-              />
-            </label>
-          </div>
-          <div className="chips">
-            {QUICK_DURATIONS.map((d) => (
-              <button key={d} type="button" disabled={!!isImage} className={duration === d ? 'active' : ''} onClick={() => setDuration(d)}>{d} s</button>
-            ))}
-          </div>
-          {!isImage && sourceDuration != null && (
-            <small>Fragmento seleccionado: {Number(startTime).toFixed(1)} s → {(Number(startTime) + Number(duration)).toFixed(1)} s de {sourceDuration.toFixed(1)} s disponibles.</small>
-          )}
-        </fieldset>
+        {!isImage && (
+          <>
+            <fieldset>
+              <legend><Clock size={15} aria-hidden="true" /> 3. Ventana de entrada (hasta 20 s)</legend>
+              <div className="trim-grid">
+                <label className="trim-field">
+                  <span>Inicio de ventana (s)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    max={maxWindowStart}
+                    value={windowStart}
+                    onChange={(e) => {
+                      const w = Math.max(0, Math.min(maxWindowStart, Number(e.target.value) || 0));
+                      setWindowStart(w);
+                      if (startTime < w) setStartTime(w);
+                    }}
+                  />
+                </label>
+                <div className="trim-field">
+                  <span>Rango disponible para recortar</span>
+                  <strong className="range-pill">{windowStart.toFixed(1)} s → {windowEnd.toFixed(1)} s (máx. 20 s)</strong>
+                </div>
+              </div>
+            </fieldset>
 
-        <fieldset>
-          <legend><Sliders size={15} aria-hidden="true" /> Destino / preset</legend>
-          <select value={presetId} onChange={(e) => { setPresetId(e.target.value); const p = PRESETS.find((x) => x.id === e.target.value); setFormat(p.format); }}>
-            {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-          </select>
-          {preset.note && <small>{preset.note}</small>}
-        </fieldset>
-
-        <fieldset>
-          <legend><FileOutput size={15} aria-hidden="true" /> Formato de salida</legend>
-          <div className="chips">
-            {FORMATS.filter((f) => sourceMode === 'file' || f !== 'png').map((f) => (
-              <button key={f} type="button" className={format === f ? 'active' : ''} onClick={() => setFormat(f)}>{f.toUpperCase()}</button>
-            ))}
-          </div>
-          <small><b>MP4</b> conserva el audio original en AAC cuando existe. <b>WEBP</b> y <b>GIF</b> no admiten audio. <b>PNG</b> solo aplica a imágenes.</small>
-        </fieldset>
+            <fieldset>
+              <legend><Scissors size={15} aria-hidden="true" /> 4. Fragmento del sticker oficial (máx. 10 s)</legend>
+              <div className="trim-grid">
+                <label className="trim-field">
+                  <span>Inicio del sticker (s)</span>
+                  <input
+                    type="number"
+                    min={windowStart}
+                    max={maxFragmentStart}
+                    step="0.5"
+                    value={startTime}
+                    onChange={(e) => setStartTime(Math.max(windowStart, Number(e.target.value) || 0))}
+                  />
+                </label>
+                <label className="trim-field">
+                  <span>Duración oficial (1–10 s): <strong>{duration} s</strong></span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="10"
+                    step="1"
+                    value={duration}
+                    onChange={(e) => setDuration(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <div className="chips">
+                {QUICK_DURATIONS.map((d) => (
+                  <button key={d} type="button" className={duration === d ? 'active' : ''} onClick={() => setDuration(d)}>{d} s</button>
+                ))}
+              </div>
+              <small>Sticker seleccionado: <strong>{Number(startTime).toFixed(1)} s → {(Number(startTime) + Number(duration)).toFixed(1)} s</strong>. Especificación WhatsApp: WebP 512×512 (&le; 500 KB) + Opus (&le; 256 KB).</small>
+            </fieldset>
+          </>
+        )}
 
         <button className="cta" onClick={onConvert} disabled={busy || !canConvert}>
-          {busy ? <Loader2 size={18} className="spin" aria-hidden="true" /> : <Scissors size={18} aria-hidden="true" />}
-          <span>{busy ? `Procesando… (${status})` : 'Convertir con FFmpeg'}</span>
+          {busy ? <Loader2 size={18} className="spin" aria-hidden="true" /> : <Sparkles size={18} aria-hidden="true" />}
+          <span>{busy ? `Generando sticker y audio… (${status})` : 'Generar Sticker WhatsApp con Sonido'}</span>
         </button>
 
         {error && (
@@ -390,41 +427,73 @@ export default function App() {
           <div className="result">
             <h3 className="result-title">
               <CheckCircle2 size={18} className="icon-ok" aria-hidden="true" />
-              <span>Listo — {job.output.file}</span>
+              <span>Sticker oficial listo — {job.output.file}</span>
             </h3>
             <p className="meta-row">
-              <span>{job.output.width}×{job.output.height} · {job.output.duration != null ? `${job.output.duration.toFixed(2)} s` : 'estático'} · {(job.output.sizeBytes / 1024).toFixed(1)} KiB</span>
-              {job.output.format === 'mp4' && (
-                <span className="audio-pill">
-                  {job.output.hasAudio ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
-                  {job.output.hasAudio ? 'Audio AAC' : 'Sin audio'}
-                </span>
-              )}
+              <span>512×512 WebP {job.output.animated ? 'animado' : 'estático'} · {job.output.duration != null ? `${job.output.duration} s` : 'estático'} · {(job.output.sizeBytes / 1024).toFixed(1)} KiB</span>
+              <span className="audio-pill">
+                {job.output.hasAudio ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+                {job.output.hasAudio && job.output.audio
+                  ? `Opus ${(job.output.audio.sizeBytes / 1024).toFixed(1)} KiB`
+                  : 'Sin audio'}
+              </span>
             </p>
-            {job.warning && <p className="warning">{job.warning}</p>}
-            <div className="preview-media">
-              {job.output.format === 'mp4' ? (
-                <video src={downloadHref} controls loop playsInline />
-              ) : (
-                <img src={downloadHref} alt={job.output.file} />
-              )}
+
+            <div className="sticker-result-grid">
+              <div className="preview-media">
+                <img src={webpHref} alt={job.output.file} />
+              </div>
+              <div className="result-actions">
+                {opusHref && (
+                  <div className="audio-player-box">
+                    <span className="field-label"><Volume2 size={15} aria-hidden="true" /> Escuchar audio Opus</span>
+                    <audio src={opusHref} controls />
+                  </div>
+                )}
+
+                <div className="btn-row">
+                  <a className="download" href={webpHref} download>
+                    <Download size={16} aria-hidden="true" />
+                    <span>Descargar WebP</span>
+                  </a>
+                  {opusHref && (
+                    <a className="download secondary" href={opusHref} download>
+                      <Volume2 size={16} aria-hidden="true" />
+                      <span>Descargar Opus</span>
+                    </a>
+                  )}
+                </div>
+
+                <div className="wa-box">
+                  <p className="wa-note">
+                    <Smartphone size={15} aria-hidden="true" />
+                    <span>Los navegadores web no pueden registrar packs directamente en WhatsApp. Usa la app complementaria <strong>Sticker Pro (Android)</strong> para incorporarlo mediante <code>StickerContentProvider</code>:</span>
+                  </p>
+                  <div className="btn-row">
+                    <a className="cta small-cta" href={androidDeepLink}>
+                      <Smartphone size={16} aria-hidden="true" />
+                      <span>Agregar a WhatsApp (App Android)</span>
+                    </a>
+                    <button type="button" className="ghost" onClick={onCopyImportCode}>
+                      {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                      <span>{copied ? 'Código copiado' : 'Copiar código de pack'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
-            <a className="download" href={downloadHref} download>
-              <Download size={16} aria-hidden="true" />
-              <span>Descargar {job.output.format.toUpperCase()}</span>
-            </a>
           </div>
         )}
       </section>
 
       <section className="card">
-        <h2>Mis trabajos recientes</h2>
-        {jobs.length === 0 ? <p className="muted">Tus conversiones privadas aparecerán aquí (guardadas solo en este navegador).</p> : (
+        <h2>Mis stickers recientes</h2>
+        {jobs.length === 0 ? <p className="muted">Tus stickers privados aparecerán aquí (guardados solo en este navegador).</p> : (
           <ul className="jobs">
             {jobs.slice(0, 8).map((j) => (
               <li key={j.id}>
                 <span className={`badge ${j.status}`}>{j.status}</span>
-                <span className="job-name">{j.input.originalName} → {j.input.preset} · {j.input.startTime ?? 0}s+{j.input.duration ?? 'img'}s · {j.input.format}</span>
+                <span className="job-name">{j.input.originalName} · {j.input.startTime ?? 0}s+{j.input.duration ?? 'img'}s · WebP{j.output?.hasAudio ? '+Opus' : ''}</span>
                 <span className="muted">{new Date(j.createdAt).toLocaleTimeString()}</span>
                 <button type="button" className="icon-btn" title="Eliminar trabajo" aria-label="Eliminar trabajo" onClick={() => onDeleteJob(j.id, j._token)}>
                   <Trash2 size={15} aria-hidden="true" />
@@ -438,7 +507,7 @@ export default function App() {
           <span>Actualizar lista</span>
         </button>
       </section>
-      <footer>Backend: Express + FFmpeg · Frontend: React + Vite · Almacenamiento temporal privado</footer>
+      <footer>Stikers12 · WebP 512×512 (&le;500 KB) + Ogg Opus (&le;256 KB) · Neon + Backblaze B2</footer>
     </main>
   );
 }

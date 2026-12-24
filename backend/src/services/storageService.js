@@ -62,6 +62,8 @@ function getS3Client() {
 const MIME_MAP = {
   mp4: 'video/mp4',
   webp: 'image/webp',
+  opus: 'audio/ogg',
+  m4a: 'audio/mp4',
   gif: 'image/gif',
   png: 'image/png'
 };
@@ -117,22 +119,27 @@ async function getDownloadTarget({ storage, fileName, outputDir }) {
 
 async function deleteOutput({ storage, outputDir }) {
   if (!storage) return;
+  const keys = [storage.key, storage.audioKey].filter(Boolean);
   if (storage.driver === 'r2' && isR2Configured()) {
-    try {
-      const client = getS3Client();
-      const { DeleteObjectCommand } = S3Commands;
-      await client.send(new DeleteObjectCommand({
-        Bucket: process.env.R2_BUCKET,
-        Key: storage.key
-      }));
-    } catch (_) {}
+    const client = getS3Client();
+    const { DeleteObjectCommand } = S3Commands;
+    for (const k of keys) {
+      try {
+        await client.send(new DeleteObjectCommand({
+          Bucket: process.env.R2_BUCKET,
+          Key: k
+        }));
+      } catch (_) {}
+    }
     return;
   }
-  if (storage.key && outputDir) {
+  if (outputDir) {
     const resolvedOut = path.resolve(outputDir);
-    const resolvedFile = path.resolve(resolvedOut, path.basename(storage.key));
-    if (resolvedFile.startsWith(resolvedOut + path.sep) && fs.existsSync(resolvedFile)) {
-      try { fs.unlinkSync(resolvedFile); } catch (_) {}
+    for (const k of keys) {
+      const resolvedFile = path.resolve(resolvedOut, path.basename(k));
+      if (resolvedFile.startsWith(resolvedOut + path.sep) && fs.existsSync(resolvedFile)) {
+        try { fs.unlinkSync(resolvedFile); } catch (_) {}
+      }
     }
   }
 }

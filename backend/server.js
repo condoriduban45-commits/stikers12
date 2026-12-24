@@ -1,8 +1,7 @@
 'use strict';
 /**
- * TikTok / WhatsApp Sticker Pro — Backend FFmpeg
- * Node.js + Express + FFmpeg (ffmpeg-static o binario del sistema vía FFMPEG_PATH).
- * Soporta almacenamiento local/R2 (storageService) y persistencia memoria/Neon PostgreSQL (jobStore).
+ * Stikers12 — Backend oficial de Stickers animados WebP + sonido Opus para WhatsApp
+ * Node.js + Express + FFmpeg + Neon PostgreSQL + Backblaze B2 (S3 API).
  */
 require('dotenv').config();
 const express = require('express');
@@ -11,8 +10,9 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const {
-  MIN_DURATION, MAX_DURATION, ALLOWED_DURATIONS, ALLOWED_FORMATS,
-  MAX_FILE_SIZE, PRESETS, getPreset, isAllowedDuration, isValidStartTime
+  MIN_DURATION, MAX_DURATION, MAX_INPUT_WINDOW_SECONDS, ALLOWED_DURATIONS,
+  ALLOWED_FORMATS, MAX_FILE_SIZE, WHATSAPP_LIMITS, PRESETS,
+  isAllowedDuration, isValidStartTime
 } = require('./src/utils/presets');
 const {
   createJob, processJob, validateConversion, sanitizeJob,
@@ -21,14 +21,14 @@ const {
 const { probe, isFfmpegAvailable } = require('./src/services/ffmpegService');
 const { validateTikTokUrl, downloadTikTokVideo } = require('./src/services/tiktokService');
 const { getStorageDriver, getDownloadTarget, deleteOutput } = require('./src/services/storageService');
-const { getDbDriver } = require('./src/services/jobStore');
+const { getDbDriver, saveJob } = require('./src/services/jobStore');
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
 const HOST = process.env.HOST || '0.0.0.0';
 const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, 'uploads'));
 const OUTPUT_DIR = path.resolve(process.env.OUTPUT_DIR || path.join(__dirname, 'outputs'));
-const FILE_TTL_MS = Number(process.env.FILE_TTL_MS || 60 * 60 * 1000); // 1 hora por defecto
+const FILE_TTL_MS = Number(process.env.FILE_TTL_MS || 60 * 60 * 1000);
 const CLEANUP_INTERVAL_MS = Number(process.env.CLEANUP_INTERVAL_MS || 15 * 60 * 1000);
 const RATE_LIMIT_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS || 60 * 1000);
 const RATE_LIMIT_MAX = Number(process.env.RATE_LIMIT_MAX || 60);
@@ -150,7 +150,7 @@ async function startConversion(req, res) {
     jobId: job.id,
     accessToken,
     status: job.status,
-    message: 'Conversión en cola.'
+    message: 'Conversión de sticker WhatsApp en cola.'
   });
 }
 
@@ -187,20 +187,29 @@ app.get('/api/health', async (_req, res) => {
   res.status(ffmpegOk ? 200 : 503).json({
     ok: ffmpegOk,
     service: 'sticker-pro-backend',
-    version: '1.1.0',
+    version: '2.0.0',
+    mode: 'whatsapp-sticker-sound',
     ffmpegAvailable: ffmpegOk,
     storageDriver: getStorageDriver(),
     dbDriver: getDbDriver(),
     minDuration: MIN_DURATION,
     maxDuration: MAX_DURATION,
+    maxInputWindowSeconds: MAX_INPUT_WINDOW_SECONDS,
+    limits: WHATSAPP_LIMITS,
     durations: ALLOWED_DURATIONS,
     formats: ALLOWED_FORMATS,
     uptimeSeconds: Math.round(process.uptime()),
     timestamp: new Date().toISOString()
   });
 });
+
 app.get('/api/presets', (_req, res) => res.json({ presets: Object.values(PRESETS) }));
-app.get('/api/durations', (_req, res) => res.json({ min: MIN_DURATION, max: MAX_DURATION, durations: ALLOWED_DURATIONS }));
+app.get('/api/durations', (_req, res) => res.json({
+  min: MIN_DURATION,
+  max: MAX_DURATION,
+  maxInputWindowSeconds: MAX_INPUT_WINDOW_SECONDS,
+  durations: ALLOWED_DURATIONS
+}));
 app.get('/api/formats', (_req, res) => res.json({ formats: ALLOWED_FORMATS }));
 
 app.post('/api/convert', rateLimit, upload.single('file'), startConversion);
@@ -208,26 +217,26 @@ app.post('/api/sticker', rateLimit, upload.single('file'), startConversion);
 app.post('/api/trim', rateLimit, upload.single('file'), startConversion);
 
 app.post('/api/tiktok', rateLimit, async (req, res) => {
-  const { url, duration, startTime: rawStart = 0, preset: presetId = 'tiktok', format: rawFormat } = req.body || {};
+  const { url, duration, startTime: rawStart = 0, format: rawFormat = 'webp' } = req.body || {};
   let validUrl;
   try {
     validUrl = validateTikTokUrl(url);
   } catch (err) {
     return res.status(err.status || 400).json({ error: err.message });
   }
-  const preset = getPreset(presetId);
-  if (!preset) return res.status(400).json({ error: `Preset desconocido: "${presetId}".` });
-  const dur = Number(duration ?? 10);
+  const dur = Number(duration ?? 5);
   if (!isAllowedDuration(dur)) {
-    return res.status(400).json({ error: `Duración no permitida: "${duration}". Debe estar entre ${MIN_DURATION} y ${MAX_DURATION} segundos.` });
+    return res.status(400).json({
+      error: `Duración no permitida: "${duration}". El sticker WhatsApp debe durar entre ${MIN_DURATION} y ${MAX_DURATION} segundos.`
+    });
   }
   if (!isValidStartTime(rawStart)) {
     return res.status(400).json({ error: `Tiempo de inicio inválido: "${rawStart}".` });
   }
   const startTime = Number(rawStart || 0);
-  const format = String(rawFormat || preset.format).toLowerCase();
-  if (!['webp', 'mp4', 'gif'].includes(format)) {
-    return res.status(400).json({ error: `Formato no permitido para video TikTok: "${format}".` });
+  const format = String(rawFormat || 'webp').toLowerCase();
+  if (format !== 'webp') {
+    return res.status(400).json({ error: `Formato no permitido: "${format}". Solo se genera sticker WebP + Opus.` });
   }
 
   const { job, accessToken } = await createJob({
@@ -235,14 +244,15 @@ app.post('/api/tiktok', rateLimit, async (req, res) => {
     kind: 'video',
     startTime,
     duration: dur,
-    preset: preset.id,
-    format
+    preset: 'whatsapp',
+    format: 'webp'
   }, { outputDir: OUTPUT_DIR });
 
   (async () => {
     try {
       job.status = 'processing';
       job.updatedAt = new Date().toISOString();
+      await saveJob(job);
       const dl = await downloadTikTokVideo(validUrl, UPLOAD_DIR);
       job.input.originalName = dl.title ? `${dl.title}.mp4` : 'tiktok.mp4';
       await processJob(job, { inputPath: dl.filePath, outputDir: OUTPUT_DIR });
@@ -250,7 +260,7 @@ app.post('/api/tiktok', rateLimit, async (req, res) => {
       job.status = 'failed';
       job.error = err.message || 'No se pudo procesar el enlace de TikTok.';
       job.updatedAt = new Date().toISOString();
-      await require('./src/services/jobStore').saveJob(job);
+      await saveJob(job);
     }
   })();
 
@@ -258,7 +268,7 @@ app.post('/api/tiktok', rateLimit, async (req, res) => {
     jobId: job.id,
     accessToken,
     status: job.status,
-    message: 'Descarga de TikTok y conversión en cola.'
+    message: 'Descarga de TikTok y conversión a sticker WhatsApp en cola.'
   });
 });
 
@@ -280,7 +290,6 @@ app.post('/api/probe', rateLimit, upload.single('file'), async (req, res) => {
   }
 });
 
-// El listado global se deshabilita por privacidad; cada cliente consulta sus propios trabajos con su token.
 app.get('/api/jobs', (_req, res) => {
   return res.status(403).json({
     error: 'El listado global de trabajos está deshabilitado por privacidad. Consulte /api/jobs/:id con su token.'
@@ -305,12 +314,62 @@ app.get('/api/jobs/:id/download', async (req, res) => {
     outputDir: OUTPUT_DIR
   });
   if (!target) {
-    return res.status(410).json({ error: 'El archivo de salida ya no existe' });
+    return res.status(410).json({ error: 'El sticker WebP ya no existe' });
   }
   if (target.type === 'redirect') {
     return res.redirect(302, target.url);
   }
   return res.download(target.path, target.fileName);
+});
+
+app.get('/api/jobs/:id/audio', async (req, res) => {
+  const job = await loadAuthorizedJob(req, res);
+  if (!job) return;
+  if (job.status !== 'completed' || !job.output) {
+    return res.status(409).json({ error: `El trabajo no está listo (estado: ${job.status})` });
+  }
+  if (!job.output.audio || !job.storage?.audioKey) {
+    return res.status(404).json({ error: 'Este sticker no contiene pista de audio.' });
+  }
+  const target = await getDownloadTarget({
+    storage: { driver: job.storage.driver, key: job.storage.audioKey },
+    fileName: job.output.audio.file,
+    outputDir: OUTPUT_DIR
+  });
+  if (!target) {
+    return res.status(410).json({ error: 'El archivo de audio Opus ya no existe' });
+  }
+  if (target.type === 'redirect') {
+    return res.redirect(302, target.url);
+  }
+  return res.download(target.path, target.fileName);
+});
+
+app.get('/api/jobs/:id/pack', async (req, res) => {
+  const job = await loadAuthorizedJob(req, res);
+  if (!job) return;
+  if (job.status !== 'completed' || !job.output) {
+    return res.status(409).json({ error: `El trabajo no está listo (estado: ${job.status})` });
+  }
+  const token = extractToken(req);
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const host = req.get('host');
+  const baseUrl = `${proto}://${host}`;
+  res.json({
+    identifier: `com.stickerpro.pack.${job.id.slice(0, 8)}`,
+    name: `Stikers12 · ${job.input.originalName.slice(0, 24)}`,
+    publisher: 'Stikers12',
+    animated_sticker_pack: Boolean(job.output.animated),
+    sticker: {
+      image_file: '1.webp',
+      emojis: ['✨', '🎵'],
+      sound_file: job.output.audio ? '1.opus' : '',
+      downloadUrl: `${baseUrl}${job.output.downloadUrl}?token=${encodeURIComponent(token)}`,
+      audioDownloadUrl: job.output.audio
+        ? `${baseUrl}${job.output.audio.downloadUrl}?token=${encodeURIComponent(token)}`
+        : null
+    }
+  });
 });
 
 app.delete('/api/jobs/:id', async (req, res) => {
@@ -324,7 +383,7 @@ app.delete('/api/jobs/:id', async (req, res) => {
 });
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Ruta de API no encontrada' }));
-app.get('/', (_req, res) => res.json({ service: 'sticker-pro-backend', docs: '/api/health' }));
+app.get('/', (_req, res) => res.json({ service: 'sticker-pro-backend', mode: 'whatsapp-sticker-sound', docs: '/api/health' }));
 
 app.use((err, req, res, _next) => {
   removeTempFile(req?.file?.path);

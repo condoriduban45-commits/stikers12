@@ -27,19 +27,23 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="stickerpro" android:host="import" />
+            </intent-filter>
         </activity>
 
         <!--
-          ContentProvider oficial para WhatsApp Stickers.
-          exported=true es obligatorio para que WhatsApp consulte metadata, stickers
-          y lea los assets vía openAssetFile(). No debe restringirse con permisos
-          de lectura propios de la app.
+          ContentProvider oficial para WhatsApp Stickers + Sticker Sounds.
+          Requiere android:readPermission="com.whatsapp.sticker.READ" según WhatsApp/stickers.
         -->
         <provider
             android:name=".provider.StickerContentProvider"
             android:authorities="com.stickerpro.provider"
             android:exported="true"
             android:enabled="true"
-            android:grantUriPermissions="true" />
+            android:readPermission="com.whatsapp.sticker.READ" />
     </application>
 </manifest>

@@ -34,6 +34,19 @@ select { width:100%; padding:11px; border-radius:9px; border:1px solid var(--lin
 .trim-field input[type="range"] { width:100%; accent-color:var(--accent2); }
 .meta-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .audio-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; background:#0e1626; border:1px solid var(--line); color:var(--accent2); }
+.source-preview { margin-top:14px; display:flex; flex-direction:column; gap:8px; }
+.source-preview video { width:100%; max-height:260px; border-radius:12px; border:1px solid var(--line); background:#08111f; }
+.range-pill { padding:10px 12px; border-radius:9px; border:1px solid var(--line); background:#0e1626; color:var(--text); font-size:14px; }
+.sticker-result-grid { display:grid; grid-template-columns:240px 1fr; gap:16px; align-items:start; margin-top:10px; }
+@media(max-width:680px){ .sticker-result-grid { grid-template-columns:1fr; } }
+.result-actions { display:flex; flex-direction:column; gap:12px; }
+.audio-player-box { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:#0e1626; }
+.audio-player-box audio { width:100%; height:36px; }
+.btn-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.download.secondary { background:#1c3d5a; }
+.wa-box { padding:12px; border-radius:12px; border:1px solid var(--line); background:#0e1626; display:flex; flex-direction:column; gap:10px; }
+.wa-note { margin:0; display:flex; align-items:flex-start; gap:8px; font-size:13px; color:var(--muted); line-height:1.4; }
+.small-cta { width:auto; padding:10px 16px; font-size:14px; text-decoration:none; }
 .cta { width:100%; display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:14px; border:0; border-radius:12px; background:linear-gradient(90deg, var(--accent), var(--accent2)); color:#08111f; font-size:17px; font-weight:800; cursor:pointer; }
 .cta:disabled { opacity:.5; cursor:not-allowed; }
 .error, .warning { display:flex; align-items:center; gap:8px; color:#ffb3c2; margin-top:12px; }
